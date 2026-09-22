@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist gettext-domain="session-todo">
+  <enum id="org.gnome.shell.extensions.session-todo.theme">
+    <value nick="dark" value="0"/>
+    <value nick="light" value="1"/>
+    <value nick="system" value="2"/>
+  </enum>
+
+  <schema id="org.gnome.shell.extensions.session-todo"
+          path="/org/gnome/shell/extensions/session-todo/">
+
+    <key name="theme" enum="org.gnome.shell.extensions.session-todo.theme">
+      <default>'system'</default>
+      <summary>Popup theme</summary>
+      <description>Dark, light, or follow the desktop's colour scheme.</description>
+    </key>
+
+    <key name="compact-rows" type="b">
+      <default>false</default>
+      <summary>Compact rows</summary>
+      <description>Tighter todo rows, so more fit before the list scrolls.</description>
+    </key>
+
+    <key name="expand-done" type="b">
+      <default>false</default>
+      <summary>Expand Done on open</summary>
+      <description>Whether the Done section starts expanded each time the panel opens.</description>
+    </key>
+
+    <key name="show-count" type="b">
+      <default>true</default>
+      <summary>Show open count in the top bar</summary>
+      <description>Paint the number of open todos as a badge next to the panel icon.</description>
+    </key>
+
+    <key name="toggle-panel" type="as">
+      <default><![CDATA[['<Super><Alt>t']]]></default>
+      <summary>Open the panel</summary>
+      <description>Keyboard shortcut that opens and closes the todo panel.</description>
+    </key>
+  </schema>
+</schemalist>
