@@ -1,4 +1,6 @@
-// The popover: header, quick-add, the two lists, the footer.
+// The popover: header, quick-add, the two lists, the footer. An imported
+// list (a plan, see store.js) shows its progress and phases instead of the
+// two lists.
 //
 // The model is the store; this file is a projection of it. Anything that
 // changes a todo goes through the store and comes back as a re-render, so
@@ -14,7 +16,9 @@ import St from 'gi://St';
 
 import {icon} from './icons.js';
 import {age, addedAge, doneAge} from './format.js';
+import {PlanError} from './plan.js';
 import {Reorder} from './reorder.js';
+import {openCount, planProgress, phaseItems} from './store.js';
 import {
     hbox, vbox, label, wrapped, spacer, rule, kbd, iconButton, rowButton,
     pressedButton, Toggle, Segmented,
@@ -40,14 +44,20 @@ export class TodoView {
         this._doneOpen = settings.get_boolean('expand-done');
         this._footOverride = null;  // the drag's running commentary
         this._footNote = null;      // "Copied to clipboard", for a moment
-        this._copiedTimer = 0;
+        this._footError = false;    // ...and whether that note is a complaint
+        this._noteTimer = 0;
         this._copiedButton = null;  // the copy button showing its check
         this._copiedButtonId = 0;
         this._focusLater = 0;
+        this._destroyed = false;
 
         this._reorder = new Reorder({
             eventRoot: menu.actor,
-            onCommit: (list, from, to) => this._store.move(list, from, to),
+            // A plan's rows are dragged within their phase: `list` is then
+            // {phase} rather than the name of a list.
+            onCommit: (list, from, to) => typeof list === 'object'
+                ? this._store.movePhase(list.phase, from, to)
+                : this._store.move(list, from, to),
             onHint: hint => {
                 this._footOverride = hint;
                 this._renderFoot();
@@ -63,11 +73,12 @@ export class TodoView {
     }
 
     destroy() {
+        this._destroyed = true;
         if (this._escKeys) {
             this._menu.actor.remove_action(this._escKeys);
             this._escKeys = null;
         }
-        this._clearCopied();
+        this._clearNote();
         this._cancelFocusLater();
         this._reorder.destroy();
         this._store.disconnect(this._storeId);
@@ -115,6 +126,10 @@ export class TodoView {
         this._addRow.add_child(icon('plus'));
         this._addRow.add_child(this._addEntry);
         this._column.add_child(this._addRow);
+
+        // A plan's progress, pinned above the list so it never scrolls away.
+        this._progress = vbox('stodo-prog', {x_expand: true});
+        this._column.add_child(this._progress);
 
         this._scroll = new St.ScrollView({
             style_class: 'stodo-scroll',
@@ -185,6 +200,7 @@ export class TodoView {
         this._reading = null;
         this._doneOpen = this._settings.get_boolean('expand-done');
         this._footOverride = null;
+        this._store.foldFinished();
         this.render();
         this._focusDraft();
 
@@ -211,7 +227,7 @@ export class TodoView {
 
     onClosed() {
         this._cancelFocusLater();
-        this._clearCopied();
+        this._clearNote();
         this._reorder.cancel();
         this._addEntry.set_text('');
         this._store.flush();
@@ -288,7 +304,7 @@ export class TodoView {
         return rowButton('stodo-combo', [
             icon('stack-simple', 'lead'),
             name,
-            label(String(session.open.length), 'stodo-meta'),
+            label(String(openCount(session)), 'stodo-meta'),
             icon(this._comboOpen ? 'caret-up' : 'caret-down',
                 this._comboOpen ? 'caret open' : 'caret'),
         ], () => {
@@ -340,6 +356,7 @@ export class TodoView {
         const dimmed = this._comboOpen;
         this._addRow.opacity = dimmed ? 90 : 255;
         this._scroll.opacity = dimmed ? 64 : 255;
+        this._progress.opacity = dimmed ? 64 : 255;
         this._addRow.reactive = !dimmed;
         this._scroll.reactive = !dimmed;
 
@@ -379,7 +396,7 @@ export class TodoView {
                 [
                     icon('stack-simple'),
                     name,
-                    label(String(session.open.length), 'count'),
+                    label(String(openCount(session)), 'count'),
                     rename,
                     remove,
                 ],
@@ -398,14 +415,35 @@ export class TodoView {
             icon('plus'),
             label('New session…', '', {x_expand: true}),
         ], () => this._startNewSession()));
+        this._overlay.add_child(rowButton('stodo-mi new', [
+            icon('clipboard-text'),
+            label('Import from clipboard', '', {x_expand: true}),
+        ], () => this._importClipboard()));
 
         this._stack.add_child(this._overlay);
     }
 
     // ── body ─────────────────────────────────────────────────────────────
 
+    /** The new rows go in before the old ones go. Destroying the row under
+     *  the pointer — the one whose check was just clicked — makes Clutter
+     *  re-pick there and then, which lays the popup out on the spot; were the
+     *  list empty at that moment, the scroll view would clamp to the top, and
+     *  ticking an item low in a long list would jump back to the start. */
     _renderBody() {
-        this._body.destroy_all_children();
+        const old = this._body.get_children();
+        try {
+            this._fillBody();
+        } finally {
+            old.forEach(child => child.destroy());
+        }
+    }
+
+    _fillBody() {
+        this._progress.destroy_all_children();
+        this._progress.hide();
+        this._openList = null;
+        this._doneList = null;
 
         if (this._mode === 'settings') {
             this._addRow.hide();
@@ -429,24 +467,31 @@ export class TodoView {
             this._body.add_child(this._empty('stack-simple', 'Start a session',
                 'A session is one thing you are working on — game robot, eval pdf — with its own todo list.'));
 
-            const bin = new St.Bin({
+            const buttons = hbox('stodo-btns', {
                 x_align: Clutter.ActorAlign.CENTER,
                 style: 'padding: 0 12px 14px;',
             });
-            const content = hbox('', {});
-            content.add_child(icon('plus'));
-            content.add_child(label('New session'));
-            bin.set_child(new St.Button({
-                style_class: 'stodo-btn',
-                child: content,
-                can_focus: true,
-            }));
-            bin.get_child().connect('clicked', () => this._startNewSession());
-            this._body.add_child(bin);
+            const button = (iconName, text, onClick) => {
+                const content = hbox('', {});
+                content.add_child(icon(iconName));
+                content.add_child(label(text));
+                const b = new St.Button({style_class: 'stodo-btn', child: content, can_focus: true});
+                b.connect('clicked', onClick);
+                return b;
+            };
+            buttons.add_child(button('plus', 'New session', () => this._startNewSession()));
+            buttons.add_child(button('clipboard-text', 'Import from clipboard',
+                () => this._importClipboard()));
+            this._body.add_child(buttons);
             return;
         }
 
         this._addRow.show();
+
+        if (session.plan) {
+            this._renderPlan(session);
+            return;
+        }
 
         this._openList = vbox('stodo-list', {x_expand: true});
         session.open.forEach((todo, i) => {
@@ -492,6 +537,139 @@ export class TodoView {
             this._body.add_child(this._doneList);
         }
     }
+
+    // ── an imported list: progress, phases, ticks that stay put ──────────
+
+    _renderPlan(session) {
+        this._renderProgress(session);
+
+        const added = phaseItems(session, null);
+        if (added.length) {
+            const head = hbox('stodo-phase static', {x_expand: true});
+            head.add_child(label('Added', '', {x_expand: true}));
+            head.add_child(label(this._phaseCount(added), 'count'));
+            this._body.add_child(head);
+            this._body.add_child(this._planList(added, null));
+        }
+
+        for (const phase of session.phases) {
+            const items = phaseItems(session, phase.id);
+            if (phase.title === null) {
+                // A list without phases: its items, and nothing to fold.
+                this._body.add_child(this._planList(items, phase.id));
+                continue;
+            }
+
+            const finished = items.length > 0 && items.every(t => t.doneAt);
+            const title = label(phase.title, 'title', {x_expand: true});
+            title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            const header = rowButton(finished ? 'stodo-phase finished' : 'stodo-phase', [
+                icon(phase.folded ? 'caret-right' : 'caret-down'),
+                title,
+                label(this._phaseCount(items), 'count'),
+            ], () => this._store.toggleFold(phase.id));
+            header.accessible_name = phase.title;
+            this._body.add_child(header);
+            if (phase.folded)
+                continue;
+
+            if (phase.note) {
+                const note = label(phase.note, 'stodo-phase-note', {x_expand: true});
+                note.clutter_text.line_wrap = true;
+                note.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+                note.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+                this._body.add_child(note);
+            }
+            this._body.add_child(this._planList(items, phase.id));
+        }
+    }
+
+    _phaseCount(items) {
+        return `${items.filter(t => t.doneAt).length} of ${items.length}`;
+    }
+
+    _renderProgress(session) {
+        const {done, total} = planProgress(session);
+        const line = hbox('', {x_expand: true});
+        line.add_child(label(`${done} of ${total} done`, 'stodo-prog-txt', {x_expand: true}));
+        line.add_child(label(`${total ? Math.floor(done * 100 / total) : 0}%`, 'stodo-prog-pct'));
+        this._progress.add_child(line);
+
+        // The fill is the whole track scaled down from its left edge: a scale
+        // is a paint transform, so it needs no width from the layout first.
+        const track = new St.Widget({
+            style_class: 'stodo-bar',
+            layout_manager: new Clutter.BinLayout(),
+            x_expand: true,
+        });
+        const fill = new St.Widget({style_class: 'stodo-bar-fill', x_expand: true, y_expand: true});
+        fill.set_pivot_point(0, 0.5);
+        fill.scale_x = total ? done / total : 0;
+        track.add_child(fill);
+        this._progress.add_child(track);
+        this._progress.show();
+    }
+
+    _planList(items, phaseId) {
+        const box = vbox('stodo-list', {x_expand: true});
+        items.forEach((todo, i) => {
+            const row = this._planRow(todo);
+            box.add_child(row);
+            if (!this._editing)
+                this._reorder.watch(row, {
+                    listBox: box, list: {phase: phaseId}, index: i, scroll: this._scroll,
+                });
+        });
+        return box;
+    }
+
+    _planRow(todo) {
+        if (this._editing?.list === 'open' && this._editing.id === todo.id)
+            return this._editRow('open', todo);
+
+        const ticked = !!todo.doneAt;
+        const row = hbox(ticked ? 'stodo-row plan done' : 'stodo-row plan',
+            {x_expand: true, reactive: true, track_hover: true});
+        row.add_child(icon('dots-six-vertical', 'stodo-hnd'));
+
+        const check = new St.Button({
+            style_class: ticked ? 'stodo-chk on' : 'stodo-chk',
+            child: icon('check'),
+            can_focus: true,
+            accessible_name: ticked ? 'Mark not done' : 'Mark done',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        check.connect('clicked', () => ticked
+            ? this._store.restore(todo.id) : this._store.complete(todo.id));
+        row.add_child(check);
+
+        const column = vbox('stodo-tcol', {x_expand: true, y_align: Clutter.ActorAlign.CENTER});
+        const first = hbox('stodo-tline', {x_expand: true});
+        if (todo.ref)
+            first.add_child(label(todo.ref, 'stodo-ref'));
+        first.add_child(this._text(todo.text));
+        column.add_child(first);
+        if (todo.note) {
+            const note = label(todo.note.replace(/\s+/g, ' '), 'stodo-tnote', {x_expand: true});
+            note.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+            column.add_child(note);
+        }
+        row.add_child(column);
+
+        if (todo.flag)
+            row.add_child(icon('flag-pennant', 'stodo-flag'));
+        row.add_child(this._rowActions('open', todo, [
+            iconButton('trash', {
+                style: 'stodo-ib act', a11y: 'Delete',
+                onClick: () => this._store.remove('open', todo.id),
+            }),
+        ]));
+
+        this._editable(row, 'open', todo);
+        return row;
+    }
+
+    // ── the two lists of an ordinary session ─────────────────────────────
 
     _openRow(todo) {
         if (this._editing?.list === 'open' && this._editing.id === todo.id)
@@ -568,7 +746,7 @@ export class TodoView {
             onClick: () => this._openReader(list, todo.id),
         }));
         const copy = iconButton('copy', {style: 'stodo-ib act', a11y: 'Copy text'});
-        copy.connect('clicked', () => this._copy(todo.text, copy));
+        copy.connect('clicked', () => this._copy(copyText(todo), copy));
         box.add_child(copy);
         more.forEach(b => box.add_child(b));
         return box;
@@ -612,7 +790,7 @@ export class TodoView {
         const row = hbox('stodo-row editing', {x_expand: true, reactive: true});
         row.add_child(icon('dots-six-vertical', 'stodo-hnd'));
         row.add_child(new St.Bin({
-            style_class: list === 'done' ? 'stodo-dchk' : 'stodo-chk',
+            style_class: list === 'done' || todo.doneAt ? 'stodo-dchk' : 'stodo-chk',
             y_align: Clutter.ActorAlign.CENTER,
         }));
 
@@ -725,7 +903,9 @@ export class TodoView {
             this._reading = null;
             return;
         }
-        const done = this._reading.list === 'done';
+        const done = this._reading.list === 'done' || !!todo.doneAt;
+        const phase = todo.phase
+            ? this._store.active.phases?.find(p => p.id === todo.phase) : null;
 
         // The scrim catches every click that misses the card, and a click
         // there closes the reader — as clicking outside a dialog would. It
@@ -755,15 +935,21 @@ export class TodoView {
         });
 
         const copy = iconButton('copy', {style: 'stodo-ib sm', a11y: 'Copy text'});
-        copy.connect('clicked', () => this._copy(todo.text, copy));
+        copy.connect('clicked', () => this._copy(copyText(todo), copy));
 
         const head = hbox('stodo-reader-head', {x_expand: true});
         head.add_child(label(done ? 'DONE' : 'TODO',
             done ? 'stodo-reader-kind done' : 'stodo-reader-kind'));
+        if (todo.ref)
+            head.add_child(label(todo.ref, 'stodo-ref'));
         if (todo.flag)
             head.add_child(icon('flag-pennant', 'stodo-flag'));
-        head.add_child(label(done ? doneAge(todo.doneAt) : addedAge(todo.created),
-            'stodo-meta', {x_expand: true}));
+        // In a plan the phase says more than the age, which is only when
+        // the list was pasted.
+        const meta = label(phase?.title ?? (done ? doneAge(todo.doneAt) : addedAge(todo.created)),
+            'stodo-meta', {x_expand: true});
+        meta.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        head.add_child(meta);
         head.add_child(copy);
         head.add_child(iconButton('x', {
             style: 'stodo-ib sm', a11y: 'Close',
@@ -775,8 +961,15 @@ export class TodoView {
         text.clutter_text.line_wrap = true;
         text.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
         text.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-        const textBox = vbox('', {x_expand: true});
+        const textBox = vbox('stodo-reader-body', {x_expand: true});
         textBox.add_child(text);
+        if (todo.note) {
+            const note = label(todo.note, 'stodo-reader-note', {x_expand: true});
+            note.clutter_text.line_wrap = true;
+            note.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+            note.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+            textBox.add_child(note);
+        }
         const scroll = new St.ScrollView({
             style_class: 'stodo-reader-scroll',
             hscrollbar_policy: St.PolicyType.NEVER,
@@ -815,7 +1008,7 @@ export class TodoView {
         }
         const ctrl = (event.get_state() & Clutter.ModifierType.CONTROL_MASK) !== 0;
         if (ctrl && (symbol === Clutter.KEY_c || symbol === Clutter.KEY_C)) {
-            this._copy(todo.text, copyButton);
+            this._copy(copyText(todo), copyButton);
             return Clutter.EVENT_STOP;
         }
         return Clutter.EVENT_PROPAGATE;
@@ -827,7 +1020,7 @@ export class TodoView {
      *  check for a moment and the footer says so. */
     _copy(text, button = null) {
         St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
-        this._clearCopied();
+        this._flash('Copied to clipboard');
 
         if (button) {
             button.set_child(icon('check'));
@@ -838,21 +1031,27 @@ export class TodoView {
                 this._copiedButtonId = 0;
             });
         }
-        this._footNote = 'Copied to clipboard';
+    }
+
+    /** Say something in the footer for a moment. */
+    _flash(note, {error = false, ms = 1500} = {}) {
+        this._clearNote();
+        this._footNote = note;
+        this._footError = error;
         this._renderFoot();
 
-        this._copiedTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
-            this._copiedTimer = 0;
-            this._clearCopied();
+        this._noteTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            this._noteTimer = 0;
+            this._clearNote();
             this._renderFoot();
             return GLib.SOURCE_REMOVE;
         });
     }
 
-    _clearCopied() {
-        if (this._copiedTimer) {
-            GLib.source_remove(this._copiedTimer);
-            this._copiedTimer = 0;
+    _clearNote() {
+        if (this._noteTimer) {
+            GLib.source_remove(this._noteTimer);
+            this._noteTimer = 0;
         }
         if (this._copiedButton) {
             this._copiedButton.disconnect(this._copiedButtonId);
@@ -862,6 +1061,38 @@ export class TodoView {
             this._copiedButtonId = 0;
         }
         this._footNote = null;
+        this._footError = false;
+    }
+
+    // ── import ───────────────────────────────────────────────────────────
+
+    /** Read the clipboard as a list (see plan.js) and open what it became.
+     *  A paste that is not a list changes nothing and says why. */
+    _importClipboard() {
+        this._comboOpen = false;
+        this.render();
+        St.Clipboard.get_default().get_text(St.ClipboardType.CLIPBOARD, (_c, text) => {
+            if (this._destroyed)
+                return;
+            let result;
+            try {
+                result = this._store.importPlan(text ?? '');
+            } catch (e) {
+                if (!(e instanceof PlanError))
+                    logError(e, 'session-todo: import failed');
+                this._flash(e instanceof PlanError ? e.message : 'Import failed: see the journal',
+                    {error: true, ms: 7000});
+                return;
+            }
+
+            this._mode = 'list';
+            this._naming = null;
+            this._editing = null;
+            this._reading = null;
+            this.render();
+            this._flash(importSummary(result), {ms: 4000});
+            this._focusDraft();
+        });
     }
 
     // ── settings ─────────────────────────────────────────────────────────
@@ -925,6 +1156,17 @@ export class TodoView {
         if (this._footOverride) {
             add(label(`Drop to place ${this._footOverride}`, 'accent'), spacer(),
                 label('order saves on drop'));
+            return;
+        }
+
+        // A refused import says why, in full, whatever else is showing.
+        if (this._footNote && this._footError) {
+            this._foot.show();
+            const message = label(this._footNote, 'error', {x_expand: true});
+            message.clutter_text.line_wrap = true;
+            message.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+            message.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+            add(icon('warning-circle'), message);
             return;
         }
 
@@ -1011,6 +1253,25 @@ export class TodoView {
         this.render();
         this._focusDraft();
     }
+}
+
+/** What Copy puts on the clipboard: an imported item brings its label and
+ *  its description along. */
+export function copyText(todo) {
+    const head = todo.ref ? `${todo.ref} — ${todo.text}` : todo.text;
+    return todo.note ? `${head}\n\n${todo.note}` : head;
+}
+
+/** The footer's account of an import. */
+export function importSummary({session, created, added, removed, kept}) {
+    const n = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+    if (created) {
+        const phases = session.phases.filter(p => p.title !== null).length;
+        return phases
+            ? `Imported ${n(added, 'todo')} in ${n(phases, 'phase')}`
+            : `Imported ${n(added, 'todo')}`;
+    }
+    return `Updated: ${added} new, ${removed} removed, ${kept} kept`;
 }
 
 /** '<Super>t' → 'Super + T'. Shell has no Gtk to ask. */

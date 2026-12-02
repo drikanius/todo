@@ -1,0 +1,79 @@
+{
+  "format": "session-todo/1",
+  "id": "prototype-queue",
+  "title": "Prototype implementation queue",
+  "phases": [
+    {
+      "id": "phase-0",
+      "title": "Phase 0 — Project foundation",
+      "description": "Create the technical foundation without duplicating the existing research.",
+      "items": [
+        {
+          "id": "LT-00",
+          "title": "Repository audit and implementation bootstrap",
+          "description": "Inspect existing files, preserve research and establish the Godot project."
+        },
+        {
+          "id": "LT-01",
+          "title": "Shared simulation architecture",
+          "description": "Separate simulation, presentation, input and platform services."
+        },
+        {
+          "id": "LT-02",
+          "title": "Deterministic simulation clock",
+          "description": "Fixed ticks, seeded randomness, command queue and simulation checksums."
+        },
+        {
+          "id": "LT-03",
+          "title": "Laboratory and prototype launcher",
+          "description": "Launch individual experiments and test scenes using minimal debug controls."
+        },
+        {
+          "id": "LT-04",
+          "title": "Automated testing foundation",
+          "description": "Headless tests, regression fixtures and experiment reports."
+        }
+      ]
+    },
+    {
+      "id": "phase-1",
+      "title": "Phase 1 — World and terrain",
+      "description": "Create a functional side-view world without graphical assets.",
+      "items": [
+        {
+          "id": "LT-05",
+          "title": "Level data format and greybox loader",
+          "description": "Load terrain, spawn points, goals, hazards and tool budgets from data."
+        },
+        {
+          "id": "LT-06",
+          "title": "Terrain collision and materials",
+          "description": "Solid, empty, diggable, indestructible and one-way terrain."
+        },
+        {
+          "id": "LT-07",
+          "title": "Mutable terrain architecture",
+          "description": "Add and remove terrain at runtime; compare tile, pixel-mask and chunked approaches.",
+          "priority": true
+        }
+      ]
+    },
+    {
+      "id": "phase-2",
+      "title": "Phase 2 — Autonomous creatures",
+      "description": "Make a population of creatures behave correctly and predictably.",
+      "items": [
+        {
+          "id": "LT-08",
+          "title": "Autonomous creature movement",
+          "description": "Walking, direction changes, walls and basic collision."
+        },
+        {
+          "id": "LT-09",
+          "title": "Gravity, falling and landing",
+          "description": "Ledges, safe falls, lethal falls and landing recovery."
+        }
+      ]
+    }
+  ]
+}

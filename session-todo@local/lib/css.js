@@ -189,6 +189,10 @@ export function cssFor(p, {compact = false} = {}) {
   background-color: ${alpha(p.accent, 22)};
 }
 .stodo-dchk StIcon { icon-size: 13px; color: ${p.accentInk}; }
+/* A ticked item in a plan: the done mark, but still a button — it unticks. */
+.stodo-chk.on { border: 1px solid transparent; background-color: ${alpha(p.accent, 22)}; }
+.stodo-chk.on StIcon { color: ${p.accentInk}; }
+.stodo-chk.on:hover, .stodo-chk.on:focus { border: 1px solid ${p.accent}; }
 
 .stodo-ttxt { font-size: 14px; color: ${p.text}; }
 .stodo-row.done .stodo-ttxt {
@@ -196,6 +200,12 @@ export function cssFor(p, {compact = false} = {}) {
   text-decoration: line-through;
 }
 .stodo-meta { font-size: 11px; color: ${p.neutral600}; }
+/* An imported item: its id as a label, and its description under the title. */
+.stodo-tcol { spacing: 1px; }
+.stodo-tline { spacing: 7px; }
+.stodo-ref { font-family: monospace; font-size: 11px; font-weight: 600; color: ${p.accentSoft}; }
+.stodo-tnote { font-size: 12px; color: ${p.neutral500}; }
+.stodo-row.done .stodo-ref, .stodo-row.done .stodo-tnote { color: ${alpha(p.text, 32)}; }
 .stodo-flag { icon-size: 13px; color: ${p.accentSoft}; }
 .stodo-edit {
   background-color: transparent;
@@ -235,6 +245,31 @@ export function cssFor(p, {compact = false} = {}) {
   background-gradient-start: ${p.divider};
   background-gradient-end: ${alpha(p.text, 0)};
 }
+
+/* ── an imported list: progress and phases ───────────────────────────── */
+
+.stodo-prog { padding: 0 16px 8px; spacing: 5px; }
+.stodo-prog-txt { font-size: 12px; color: ${p.neutral500}; }
+.stodo-prog-pct { font-size: 12px; font-weight: 600; color: ${p.accent}; }
+.stodo-bar { height: 4px; border-radius: 2px; background-color: ${alpha(p.text, 10)}; }
+.stodo-bar-fill { border-radius: 2px; background-color: ${p.accent}; }
+
+.stodo-phase {
+  margin: 8px 10px 0;
+  padding: 6px 8px 6px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: ${alpha(p.text, 82)};
+}
+.stodo-phase StBoxLayout, .stodo-phase.static { spacing: 7px; }
+.stodo-phase:hover, .stodo-phase:focus { background-color: ${alpha(p.text, 6)}; color: ${p.text}; }
+.stodo-phase.static:hover { background-color: transparent; }
+.stodo-phase StIcon { icon-size: 12px; color: ${p.neutral500}; }
+.stodo-phase .count { font-size: 11px; font-weight: 400; color: ${p.neutral600}; }
+.stodo-phase.finished .title { color: ${alpha(p.text, 50)}; }
+.stodo-phase.finished .count { color: ${p.accent}; }
+.stodo-phase-note { padding: 0 18px 2px 31px; font-size: 12px; color: ${p.neutral500}; }
 
 /* ── overlays: session switcher and settings ─────────────────────────── */
 
@@ -288,6 +323,8 @@ export function cssFor(p, {compact = false} = {}) {
 .stodo-reader-kind.done { color: ${alpha(p.text, 55)}; background-color: ${alpha(p.text, 8)}; }
 .stodo-reader-scroll { max-height: 300px; }
 .stodo-reader-text { font-size: 15px; color: ${p.text}; padding: 2px 14px 4px 0; }
+.stodo-reader-body { spacing: 8px; }
+.stodo-reader-note { font-size: 13px; color: ${p.neutral400}; padding: 0 14px 4px 0; }
 .stodo-reader-foot { spacing: 8px; font-size: 11px; color: ${p.neutral600}; }
 
 /* ── empty states ────────────────────────────────────────────────────── */
@@ -308,6 +345,7 @@ export function cssFor(p, {compact = false} = {}) {
   font-weight: 500;
 }
 .stodo-btn StBoxLayout { spacing: 6px; }
+.stodo-btns { spacing: 8px; }
 .stodo-btn:hover { background-color: ${alpha(p.accent, 12)}; }
 .stodo-btn:focus { background-color: ${alpha(p.accent, 22)}; }
 .stodo-btn StIcon { icon-size: 15px; }
@@ -343,6 +381,7 @@ export function cssFor(p, {compact = false} = {}) {
 
 .stodo-foot { padding: 8px 12px 10px; spacing: 8px; font-size: 11px; color: ${p.neutral600}; }
 .stodo-foot .accent { color: ${p.accent}; }
+.stodo-foot .error { font-size: 12px; color: ${p.text}; }
 .stodo-foot StIcon { icon-size: 13px; color: ${p.accent}; }
 .stodo-kbd {
   border: 1px solid ${p.divider};

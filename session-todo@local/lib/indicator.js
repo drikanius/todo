@@ -7,6 +7,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {icon} from './icons.js';
 import {hbox, label} from './widgets.js';
 import {TodoView} from './popup.js';
+import {openCount} from './store.js';
 
 export const TodoIndicator = GObject.registerClass(
 class TodoIndicator extends PanelMenu.Button {
@@ -41,7 +42,7 @@ class TodoIndicator extends PanelMenu.Button {
 
     /** The badge counts what is still open in the session you are in. */
     _syncBadge() {
-        const count = this._store.active?.open.length ?? 0;
+        const count = openCount(this._store.active);
         const show = this._settings.get_boolean('show-count') && count > 0;
         this._badge.visible = show;
         if (show)

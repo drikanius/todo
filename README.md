@@ -24,6 +24,9 @@ Open it, write the thing you would otherwise forget, close it. Closing saves.
   click outside the card closes it.
 - **Copy.** The ⧉ button on a row (or on the card, or Ctrl+C there) puts the
   todo's text on the clipboard; it shows a check for a moment.
+- **Import a list.** Copy a list in the JSON format below, open the session
+  menu, choose *Import from clipboard*. It becomes a session with phases and
+  a progress bar; see [Importing a list](#importing-a-list).
 - **Esc** closes the innermost thing first — a drag (the row goes back), the
   card, an edit, a session being named, then the draft — and only then the
   panel.
@@ -43,6 +46,64 @@ X11, `Alt+F2`, `r`, `Enter`.
 ```sh
 ./install.sh --uninstall     # leaves your todos on disk
 ```
+
+## Importing a list
+
+A longer piece of work — an implementation plan, a release checklist — can be
+pasted in whole instead of typed a line at a time. Copy the JSON, open the
+session menu, choose **Import from clipboard**. (With no sessions yet, the
+button is on the empty panel.)
+
+```json
+{
+  "format": "session-todo/1",
+  "id": "prototype-queue",
+  "title": "Prototype implementation queue",
+  "phases": [
+    {
+      "title": "Phase 0 — Project foundation",
+      "description": "Create the technical foundation without duplicating the existing research.",
+      "items": [
+        { "id": "LT-00", "title": "Repository audit and implementation bootstrap",
+          "description": "Inspect existing files, preserve research and establish the Godot project." },
+        { "id": "LT-01", "title": "Shared simulation architecture", "done": true, "priority": true }
+      ]
+    }
+  ]
+}
+```
+
+- Only the titles are required: the list's, each phase's, each item's.
+- A list without phases has `"items": [...]` at the top instead of `"phases"`.
+  An item can also be a bare string, which is its title.
+- An item's `id` is the small label on its row (`LT-00`). `description` is the
+  dimmed second line, and in full on the ⤢ card. Copy takes label, title and
+  description together.
+- `done` and `priority` are optional; both default to `false`.
+- Up to 2000 items, 2000 characters a field. A paste that is not a list
+  changes nothing; the footer says what is wrong with it.
+
+The session it becomes is a little different from one you type into:
+
+- A progress bar on top, and a header per phase with its count. Click a
+  header to fold the phase; a finished phase starts folded next time.
+- Ticking an item leaves it where it is, dimmed. Click the check again to
+  untick it. There is no Done section.
+- Rows drag within their phase. Todos typed into the panel go into an
+  **Added** group at the top.
+
+**Pasting a newer version.** Paste a list whose `id` matches one already here
+and it updates that session instead of making a second one. The file decides
+which phases and items there are and in what order, and their titles and
+descriptions. What you did here stays: ticks, flags, folded phases, and the
+Added group. An item is matched by its `id` (or its title, when it has none),
+counts as done if you ticked it *or* the file says `done`, and is removed if
+the file no longer has it; one you deleted here comes back if the file still
+has it. A list without an `id` makes a new session every time.
+
+[`docs/import-example.json`](docs/import-example.json) is a complete example.
+To get a plan in this shape from a chat, paste the format above and ask for
+the plan "as JSON in this format".
 
 ## Where things are kept
 
@@ -66,7 +127,8 @@ session-todo@local/
   lib/
     palette.js        Nocturne tokens — the dark and light blocks
     css.js            every rule, generated against one palette
-    store.js          sessions.json: read, mutate, write
+    store.js          sessions.json: read, mutate, write; importing a list
+    plan.js           the import format: read, check, normalise
     format.js         "2d", "done yesterday"
     icons.js          the Phosphor glyphs
     widgets.js        the small St pieces: toggle, segmented, icon button
@@ -113,7 +175,8 @@ dev/preview.sh /tmp/drag.png '
   view._reorder.motion(x + 12, y + 132);'
 ```
 
-The store, the age wording and the generated stylesheet have real tests:
+The store, the import format, the age wording and the generated stylesheet
+have real tests:
 
 ```sh
 ./run-tests.sh
