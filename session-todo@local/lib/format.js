@@ -19,6 +19,12 @@ export function age(created) {
     return `${Math.floor(s / WEEK)}w`;
 }
 
+/** The reader card's line for an open todo: "added 22h ago". */
+export function addedAge(created) {
+    const a = age(created);
+    return a === 'just now' ? 'added just now' : `added ${a} ago`;
+}
+
 /** Longer, softer age for a done todo: it reads as a sentence fragment. */
 export function doneAge(doneAt) {
     if (!doneAt)

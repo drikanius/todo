@@ -124,6 +124,11 @@ export function cssFor(p, {compact = false} = {}) {
 .stodo-ib.acc:hover { background-color: ${alpha(p.accent, 14)}; color: ${p.accent}; }
 .stodo-ib.acc:focus { background-color: ${alpha(p.accent, 14)}; color: ${p.accent}; }
 .stodo-ib.on { color: ${p.accent}; }
+/* A row's actions sit shoulder to shoulder: what they take, the text loses. */
+.stodo-acts { spacing: 0; }
+.stodo-ib.act { width: 26px; height: 26px; border-radius: 6px; }
+.stodo-ib.act StIcon { icon-size: 14px; }
+.stodo-ib.copied, .stodo-ib.copied:hover, .stodo-ib.copied:focus { color: ${p.accent}; }
 
 /* ── quick add ───────────────────────────────────────────────────────── */
 
@@ -255,6 +260,35 @@ export function cssFor(p, {compact = false} = {}) {
 .stodo-mi .count { font-size: 11px; color: ${p.neutral600}; }
 .stodo-menu-rule { height: 1px; margin: 4px 6px; background-color: ${p.divider}; }
 .stodo-dim { padding: 0; }
+
+/* The reader: one todo in full, on a card over the dimmed popup. */
+.stodo-scrim {
+  background-color: ${alpha(p.bg, 78)};
+  border-radius: 13px;
+}
+.stodo-reader {
+  margin: 12px;
+  padding: 10px 10px 10px 14px;
+  spacing: 8px;
+  border-radius: 10px;
+  background-color: ${p.surface};
+  border: 1px solid ${p.name === 'dark' ? p.neutral700 : alpha(p.text, 12)};
+  box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+}
+.stodo-reader:focus { border: 1px solid ${p.name === 'dark' ? p.neutral700 : alpha(p.text, 12)}; }
+.stodo-reader-head { spacing: 7px; }
+.stodo-reader-kind {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: ${p.accent};
+  background-color: ${alpha(p.accent, 14)};
+}
+.stodo-reader-kind.done { color: ${alpha(p.text, 55)}; background-color: ${alpha(p.text, 8)}; }
+.stodo-reader-scroll { max-height: 300px; }
+.stodo-reader-text { font-size: 15px; color: ${p.text}; padding: 2px 14px 4px 0; }
+.stodo-reader-foot { spacing: 8px; font-size: 11px; color: ${p.neutral600}; }
 
 /* ── empty states ────────────────────────────────────────────────────── */
 

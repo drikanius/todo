@@ -19,6 +19,13 @@ Open it, write the thing you would otherwise forget, close it. Closing saves.
 - **Drag to reorder.** Grab a row and move it; the slot follows the pointer and
   the order is saved on drop. Works in both lists.
 - **Edit.** Double-click a row to rewrite it, flag it as priority, or save.
+- **Read in full.** A long todo is cut to one line; the ⤢ button on a row
+  opens it on a card over the panel, wrapped and scrollable. Esc, ✕ or a
+  click outside the card closes it.
+- **Copy.** The ⧉ button on a row (or on the card, or Ctrl+C there) puts the
+  todo's text on the clipboard; it shows a check for a moment.
+- **Esc** closes the innermost thing first — the card, an edit, a session
+  being named, then the draft — and only then the panel.
 - **Dark and light.** Settings → Theme: Dark, Light, or follow the desktop.
 - **Super+Alt+T** opens and closes the panel. Rebind it in the preferences window.
 

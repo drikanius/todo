@@ -69,6 +69,17 @@ export function iconButton(name, {style = 'stodo-ib', a11y = '', onClick = null}
     return button;
 }
 
+/** Whether a press landed on a button somewhere inside `container`. On recent
+ *  shells St.Button no longer swallows the press, so the row a button sits in
+ *  sees it as well — and must not read it as a drag or half a double click. */
+export function pressedButton(event, container) {
+    for (let a = global.stage.get_event_actor(event); a && a !== container; a = a.get_parent()) {
+        if (a instanceof St.Button)
+            return true;
+    }
+    return false;
+}
+
 /** Icon + text button, used for the row-shaped things: menu items, headings. */
 export function rowButton(styleClass, children, onClick = null) {
     const box = hbox('', {x_expand: true});

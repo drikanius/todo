@@ -15,6 +15,8 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {pressedButton} from './widgets.js';
+
 const THRESHOLD = 8;        // px of travel before a press becomes a drag
 const EDGE = 26;            // px from the scroll edge that starts auto-scrolling
 const EDGE_STEP = 14;       // px per motion event while in the edge zone
@@ -48,7 +50,7 @@ export class Reorder {
     watch(row, {listBox, list, index, scroll = null}) {
         row.reactive = true;
         row.connect('button-press-event', (_a, event) => {
-            if (event.get_button() !== Clutter.BUTTON_PRIMARY)
+            if (event.get_button() !== Clutter.BUTTON_PRIMARY || pressedButton(event, row))
                 return Clutter.EVENT_PROPAGATE;
 
             // A double click never travels far enough to pass THRESHOLD, so

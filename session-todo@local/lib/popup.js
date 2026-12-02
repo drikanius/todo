@@ -8,15 +8,16 @@
 // here rather than on disk — it is all thrown away when the panel closes.
 
 import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import {icon} from './icons.js';
-import {age, doneAge} from './format.js';
+import {age, addedAge, doneAge} from './format.js';
 import {Reorder} from './reorder.js';
 import {
     hbox, vbox, label, wrapped, spacer, rule, kbd, iconButton, rowButton,
-    Toggle, Segmented,
+    pressedButton, Toggle, Segmented,
 } from './widgets.js';
 
 const VERSION_LABEL = 'v0.1';
@@ -32,9 +33,16 @@ export class TodoView {
         this._naming = null;        // {kind: 'new'|'rename', id}
         this._comboOpen = false;
         this._editing = null;       // {list, id}
+        this._editEntry = null;     // the entry of the row being edited
+        this._reading = null;       // {list, id} — the todo open in the reader
+        this._reader = null;        // the reader's scrim, while it is shown
         this._lastPress = null;     // the other half of a double click
         this._doneOpen = settings.get_boolean('expand-done');
         this._footOverride = null;  // the drag's running commentary
+        this._footNote = null;      // "Copied to clipboard", for a moment
+        this._copiedTimer = 0;
+        this._copiedButton = null;  // the copy button showing its check
+        this._copiedButtonId = 0;
 
         this._reorder = new Reorder({
             onCommit: (list, from, to) => this._store.move(list, from, to),
@@ -53,6 +61,11 @@ export class TodoView {
     }
 
     destroy() {
+        if (this._escKeys) {
+            this._menu.actor.remove_action(this._escKeys);
+            this._escKeys = null;
+        }
+        this._clearCopied();
         this._reorder.destroy();
         this._store.disconnect(this._storeId);
         this._settingsIds.forEach(id => this._settings.disconnect(id));
@@ -113,6 +126,46 @@ export class TodoView {
 
         this._foot = hbox('stodo-foot', {x_expand: true});
         this._column.add_child(this._foot);
+
+        // Shell 51's menu manager listens for keys in the capture phase and
+        // closes the panel on Esc before anything inside it hears the key.
+        // It adds that listener on every open, so one added here, once, is
+        // ahead of it in the queue and gets the key first. Older shells have
+        // no KeyController — the per-widget Esc handlers serve there.
+        if (Clutter.KeyController) {
+            this._escKeys = new Clutter.KeyController();
+            this._escKeys.connect('key-press', controller => {
+                const [, symbol] = controller.get_key();
+                return symbol === Clutter.KEY_Escape
+                    ? this._handleEscape() : Clutter.EVENT_PROPAGATE;
+            });
+            this._menu.actor.add_action_full('stodo-escape',
+                Clutter.EventPhase.CAPTURE, this._escKeys);
+        }
+    }
+
+    /** Esc closes the innermost thing that is open — the reader, a row being
+     *  edited, a session being named — or clears the draft. Only when there
+     *  is nothing of the kind does it fall through and close the panel. */
+    _handleEscape() {
+        if (this._reading) {
+            this._closeReader();
+            return Clutter.EVENT_STOP;
+        }
+        if (this._editing) {
+            this._discardEdit();
+            return Clutter.EVENT_STOP;
+        }
+        if (this._naming) {
+            this._cancelName();
+            return Clutter.EVENT_STOP;
+        }
+        if (this._addEntry.get_text() &&
+            global.stage.get_key_focus() === this._addEntry.clutter_text) {
+            this._addEntry.set_text('');
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
     }
 
     // ── lifecycle around opening and closing ─────────────────────────────
@@ -122,6 +175,7 @@ export class TodoView {
         this._naming = null;
         this._comboOpen = false;
         this._editing = null;
+        this._reading = null;
         this._doneOpen = this._settings.get_boolean('expand-done');
         this._footOverride = null;
         this.render();
@@ -129,6 +183,7 @@ export class TodoView {
     }
 
     onClosed() {
+        this._clearCopied();
         this._reorder.cancel();
         this._addEntry.set_text('');
         this._store.flush();
@@ -145,6 +200,7 @@ export class TodoView {
         this._renderHead();
         this._renderOverlay();
         this._renderBody();
+        this._renderReader();
         this._renderFoot();
     }
 
@@ -430,10 +486,12 @@ export class TodoView {
         if (todo.flag)
             row.add_child(icon('flag-pennant', 'stodo-flag'));
         row.add_child(label(age(todo.created), 'stodo-meta'));
-        row.add_child(iconButton('trash', {
-            style: 'stodo-ib sm', a11y: 'Delete',
-            onClick: () => this._store.remove('open', todo.id),
-        }));
+        row.add_child(this._rowActions('open', todo, [
+            iconButton('trash', {
+                style: 'stodo-ib act', a11y: 'Delete',
+                onClick: () => this._store.remove('open', todo.id),
+            }),
+        ]));
 
         this._editable(row, 'open', todo);
         return row;
@@ -455,18 +513,37 @@ export class TodoView {
 
         row.add_child(this._text(todo.text));
         row.add_child(label(doneAge(todo.doneAt), 'stodo-meta'));
-        row.add_child(iconButton('arrow-u-up-left', {
-            style: 'stodo-ib acc', a11y: 'Move back to Todo',
-            onClick: () => this._store.restore(todo.id),
-        }));
-        // Not in the design, but a Done list with no way out of it only grows.
-        row.add_child(iconButton('trash', {
-            style: 'stodo-ib sm', a11y: 'Delete',
-            onClick: () => this._store.remove('done', todo.id),
-        }));
+        row.add_child(this._rowActions('done', todo, [
+            iconButton('arrow-u-up-left', {
+                style: 'stodo-ib act acc', a11y: 'Move back to Todo',
+                onClick: () => this._store.restore(todo.id),
+            }),
+            // Not in the design, but a Done list with no way out of it only grows.
+            iconButton('trash', {
+                style: 'stodo-ib act', a11y: 'Delete',
+                onClick: () => this._store.remove('done', todo.id),
+            }),
+        ]));
 
         this._editable(row, 'done', todo);
         return row;
+    }
+
+    /** Read in full, copy, then the row's own buttons — packed tight, because
+     *  every pixel they take comes out of the text. The row ignores presses
+     *  on them (see pressedButton), so they never arm a drag or count
+     *  towards a double click. */
+    _rowActions(list, todo, more) {
+        const box = hbox('stodo-acts');
+        box.add_child(iconButton('arrows-out-simple', {
+            style: 'stodo-ib act', a11y: 'Read in full',
+            onClick: () => this._openReader(list, todo.id),
+        }));
+        const copy = iconButton('copy', {style: 'stodo-ib act', a11y: 'Copy text'});
+        copy.connect('clicked', () => this._copy(todo.text, copy));
+        box.add_child(copy);
+        more.forEach(b => box.add_child(b));
+        return box;
     }
 
     _text(text) {
@@ -480,14 +557,18 @@ export class TodoView {
      *  desktop's own double-click interval. */
     _editable(row, list, todo) {
         row.connect('button-press-event', (_a, event) => {
-            if (event.get_button() !== Clutter.BUTTON_PRIMARY)
+            if (event.get_button() !== Clutter.BUTTON_PRIMARY || pressedButton(event, row))
                 return Clutter.EVENT_PROPAGATE;
 
             const time = event.get_time();
             const previous = this._lastPress;
             this._lastPress = {id: todo.id, time};
 
-            const interval = Clutter.Settings.get_default().double_click_time || 400;
+            // Clutter.Settings.get_default() is gone from mutter 51; the
+            // settings hang off the stage's context there instead.
+            const settings = global.stage.context?.get_settings?.() ??
+                Clutter.Settings?.get_default?.();
+            const interval = settings?.double_click_time || 400;
             if (!previous || previous.id !== todo.id || time - previous.time > interval)
                 return Clutter.EVENT_PROPAGATE;
 
@@ -513,6 +594,11 @@ export class TodoView {
             x_expand: true,
         });
         entry.set_text(todo.text);
+        this._editEntry = entry;
+        entry.connect('destroy', () => {
+            if (this._editEntry === entry)
+                this._editEntry = null;
+        });
 
         const save = () => {
             this._store.setText(list, todo.id, entry.get_text());
@@ -520,11 +606,7 @@ export class TodoView {
             this.render();
             this._focusDraft();
         };
-        const discard = () => {
-            this._editing = null;
-            this.render();
-            this._focusDraft();
-        };
+        const discard = () => this._discardEdit();
 
         entry.clutter_text.connect('activate', save);
         entry.clutter_text.connect('key-press-event', (_a, event) => {
@@ -557,6 +639,12 @@ export class TodoView {
         return row;
     }
 
+    _discardEdit() {
+        this._editing = null;
+        this.render();
+        this._focusDraft();
+    }
+
     _empty(iconName, heading, body, tight = false) {
         const box = vbox(tight ? 'stodo-empty tight' : 'stodo-empty', {
             x_expand: true,
@@ -566,6 +654,186 @@ export class TodoView {
         box.add_child(label(heading, 'h', {x_align: Clutter.ActorAlign.CENTER}));
         box.add_child(wrapped(body, 'p'));
         return box;
+    }
+
+    // ── the reader: one todo, in full ────────────────────────────────────
+    //
+    // A row ellipsises its text to stay one line high, so a long todo needs
+    // somewhere to be read. This is a card over the whole popup rather than
+    // a shell ModalDialog: a dialog takes a grab of its own, and the popup
+    // closes the moment it loses its grab.
+
+    _openReader(list, id) {
+        this._comboOpen = false;
+        this._reading = {list, id};
+        this._renderOverlay();
+        this._renderReader();
+    }
+
+    _closeReader() {
+        this._reading = null;
+        this._renderReader();
+        if (this._editEntry?.mapped)
+            this._editEntry.grab_key_focus();
+        else
+            this._focusDraft();
+    }
+
+    _readingTodo() {
+        if (!this._reading || this._mode !== 'list' || this._naming)
+            return null;
+        const {list, id} = this._reading;
+        return this._store.active?.[list]?.find(t => t.id === id) ?? null;
+    }
+
+    _renderReader() {
+        if (this._reader) {
+            this._reader.destroy();
+            this._reader = null;
+        }
+
+        const todo = this._readingTodo();
+        if (!todo) {
+            this._reading = null;
+            return;
+        }
+        const done = this._reading.list === 'done';
+
+        // The scrim catches every click that misses the card, and a click
+        // there closes the reader — as clicking outside a dialog would. It
+        // checks the target rather than having the card stop its clicks:
+        // on Shell 51 a stopped press also cancels the card's own buttons.
+        const scrim = new St.Widget({
+            style_class: 'stodo-scrim',
+            layout_manager: new Clutter.BinLayout(),
+            reactive: true,
+            x_expand: true,
+            y_expand: true,
+        });
+        scrim.connect('button-release-event', (_a, event) => {
+            if (global.stage.get_event_actor(event) !== scrim)
+                return Clutter.EVENT_PROPAGATE;
+            this._closeReader();
+            return Clutter.EVENT_STOP;
+        });
+
+        // Reactive, so a click on its blank parts lands on the card and not
+        // on the scrim behind it.
+        const card = vbox('stodo-reader', {
+            reactive: true,
+            can_focus: true,
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+
+        const copy = iconButton('copy', {style: 'stodo-ib sm', a11y: 'Copy text'});
+        copy.connect('clicked', () => this._copy(todo.text, copy));
+
+        const head = hbox('stodo-reader-head', {x_expand: true});
+        head.add_child(label(done ? 'DONE' : 'TODO',
+            done ? 'stodo-reader-kind done' : 'stodo-reader-kind'));
+        if (todo.flag)
+            head.add_child(icon('flag-pennant', 'stodo-flag'));
+        head.add_child(label(done ? doneAge(todo.doneAt) : addedAge(todo.created),
+            'stodo-meta', {x_expand: true}));
+        head.add_child(copy);
+        head.add_child(iconButton('x', {
+            style: 'stodo-ib sm', a11y: 'Close',
+            onClick: () => this._closeReader(),
+        }));
+        card.add_child(head);
+
+        const text = label(todo.text, 'stodo-reader-text', {x_expand: true});
+        text.clutter_text.line_wrap = true;
+        text.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        text.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+        const textBox = vbox('', {x_expand: true});
+        textBox.add_child(text);
+        const scroll = new St.ScrollView({
+            style_class: 'stodo-reader-scroll',
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true,
+            x_expand: true,
+        });
+        scroll.set_child(textBox);
+        card.add_child(scroll);
+
+        const foot = hbox('stodo-reader-foot', {x_expand: true});
+        foot.add_child(kbd('Esc'));
+        foot.add_child(label('close'));
+        foot.add_child(kbd('Ctrl C'));
+        foot.add_child(label('copy'));
+        card.add_child(foot);
+
+        // Key focus moves to the card, for Ctrl+C — and for Esc on shells
+        // older than 51, where _handleEscape's capture controller is absent.
+        card.connect('key-press-event', (_a, event) => this._onReaderKey(event, todo, copy));
+        card.connect('notify::mapped', () => {
+            if (card.mapped)
+                card.grab_key_focus();
+        });
+
+        scrim.add_child(card);
+        this._stack.add_child(scrim);
+        this._reader = scrim;
+    }
+
+    _onReaderKey(event, todo, copyButton) {
+        const symbol = event.get_key_symbol();
+        if (symbol === Clutter.KEY_Escape) {
+            this._closeReader();
+            return Clutter.EVENT_STOP;
+        }
+        const ctrl = (event.get_state() & Clutter.ModifierType.CONTROL_MASK) !== 0;
+        if (ctrl && (symbol === Clutter.KEY_c || symbol === Clutter.KEY_C)) {
+            this._copy(todo.text, copyButton);
+            return Clutter.EVENT_STOP;
+        }
+        return Clutter.EVENT_PROPAGATE;
+    }
+
+    // ── copy ─────────────────────────────────────────────────────────────
+
+    /** Put a todo's text on the clipboard. The button that asked shows a
+     *  check for a moment and the footer says so. */
+    _copy(text, button = null) {
+        St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, text);
+        this._clearCopied();
+
+        if (button) {
+            button.set_child(icon('check'));
+            button.add_style_class_name('copied');
+            this._copiedButton = button;
+            this._copiedButtonId = button.connect('destroy', () => {
+                this._copiedButton = null;
+                this._copiedButtonId = 0;
+            });
+        }
+        this._footNote = 'Copied to clipboard';
+        this._renderFoot();
+
+        this._copiedTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1500, () => {
+            this._copiedTimer = 0;
+            this._clearCopied();
+            this._renderFoot();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _clearCopied() {
+        if (this._copiedTimer) {
+            GLib.source_remove(this._copiedTimer);
+            this._copiedTimer = 0;
+        }
+        if (this._copiedButton) {
+            this._copiedButton.disconnect(this._copiedButtonId);
+            this._copiedButton.set_child(icon('copy'));
+            this._copiedButton.remove_style_class_name('copied');
+            this._copiedButton = null;
+            this._copiedButtonId = 0;
+        }
+        this._footNote = null;
     }
 
     // ── settings ─────────────────────────────────────────────────────────
@@ -655,14 +923,16 @@ export class TodoView {
             return;
         }
 
+        const note = text => this._footNote ? label(this._footNote, 'accent') : label(text);
+
         if (this._editing) {
             add(kbd('Enter'), label('save'), kbd('Esc'), label('discard'), spacer(),
-                label('double-click a row to edit'));
+                note('double-click a row to edit'));
             return;
         }
 
         add(kbd('Enter'), label('add'), kbd('Esc'), label('close & save'), spacer(),
-            label('saved'));
+            note('saved'));
     }
 
     // ── actions ──────────────────────────────────────────────────────────

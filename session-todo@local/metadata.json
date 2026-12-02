@@ -2,7 +2,7 @@
   "uuid": "session-todo@local",
   "name": "Session Todos",
   "description": "A panel indicator holding one todo list per session — game robot, game puzzle-war, eval pdf. Quick-add, check off, drag to reorder, dark or light.",
-  "shell-version": ["46", "47", "48", "49", "50"],
+  "shell-version": ["46", "47", "48", "49", "50", "51"],
   "settings-schema": "org.gnome.shell.extensions.session-todo",
   "gettext-domain": "session-todo",
   "version": 1

@@ -7,7 +7,7 @@
 
 import GLib from 'gi://GLib';
 import {Store} from './store.js';
-import {age, doneAge} from './format.js';
+import {age, addedAge, doneAge} from './format.js';
 import {cssFor} from './css.js';
 import {paletteFor} from './palette.js';
 
@@ -90,6 +90,8 @@ eq(age(now - 300), '5m', 'age: minutes');
 eq(age(now - 7200), '2h', 'age: hours');
 eq(age(now - 2 * 86400), '2d', 'age: days');
 eq(age(now - 14 * 86400), '2w', 'age: weeks');
+eq(addedAge(now), 'added just now', 'addedAge: just now');
+eq(addedAge(now - 7200), 'added 2h ago', 'addedAge: hours');
 eq(doneAge(now - 30), 'done just now', 'doneAge: just now');
 eq(doneAge(null), 'done', 'doneAge: never');
 
