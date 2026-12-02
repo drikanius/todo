@@ -43,8 +43,10 @@ export class TodoView {
         this._copiedTimer = 0;
         this._copiedButton = null;  // the copy button showing its check
         this._copiedButtonId = 0;
+        this._focusLater = 0;
 
         this._reorder = new Reorder({
+            eventRoot: menu.actor,
             onCommit: (list, from, to) => this._store.move(list, from, to),
             onHint: hint => {
                 this._footOverride = hint;
@@ -66,6 +68,7 @@ export class TodoView {
             this._escKeys = null;
         }
         this._clearCopied();
+        this._cancelFocusLater();
         this._reorder.destroy();
         this._store.disconnect(this._storeId);
         this._settingsIds.forEach(id => this._settings.disconnect(id));
@@ -148,6 +151,10 @@ export class TodoView {
      *  edited, a session being named — or clears the draft. Only when there
      *  is nothing of the kind does it fall through and close the panel. */
     _handleEscape() {
+        if (this._reorder.dragging) {
+            this._reorder.cancel();
+            return Clutter.EVENT_STOP;
+        }
         if (this._reading) {
             this._closeReader();
             return Clutter.EVENT_STOP;
@@ -180,9 +187,30 @@ export class TodoView {
         this._footOverride = null;
         this.render();
         this._focusDraft();
+
+        // The menu manager hears open-state-changed after we do, and on
+        // Shell 51 its grab hands key focus to the menu itself — so the
+        // draft loses it straight away. Take it back once that has happened,
+        // unless focus has already gone somewhere inside the panel.
+        this._cancelFocusLater();
+        this._focusLater = GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
+            this._focusLater = 0;
+            const focus = global.stage.get_key_focus();
+            if (!focus || focus === this._menu.actor || !this._menu.actor.contains(focus))
+                this._focusDraft();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _cancelFocusLater() {
+        if (this._focusLater) {
+            GLib.source_remove(this._focusLater);
+            this._focusLater = 0;
+        }
     }
 
     onClosed() {
+        this._cancelFocusLater();
         this._clearCopied();
         this._reorder.cancel();
         this._addEntry.set_text('');

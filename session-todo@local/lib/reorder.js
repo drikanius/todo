@@ -5,9 +5,11 @@
 // something plainer: lift the row out, leave a slot behind, move the slot as
 // the pointer crosses its neighbours, drop into wherever the slot ended up.
 //
-// Events are taken off the stage rather than the row, because once the pointer
-// leaves the row the row stops seeing motion, and because the popup menu holds
-// a grab that we have to out-rank to swallow the release.
+// Events are taken off the popup's own actor rather than the row, because once
+// the pointer leaves the row the row stops seeing motion. It has to be that
+// actor and not the stage: the open menu holds a grab on it, and while a grab
+// is held events only travel inside the grabbing actor — anywhere on screen,
+// they arrive there, and nothing above it hears them.
 
 import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
@@ -30,15 +32,17 @@ export function ordinal(n) {
 export class Reorder {
     /**
      * @param {object} params
+     * @param {Clutter.Actor} params.eventRoot the actor the popup's grab is on
      * @param {Function} params.onCommit called (listName, from, to) on drop
      * @param {Function} params.onHint   called (ordinal|null) while dragging
      */
-    constructor({onCommit, onHint}) {
+    constructor({eventRoot, onCommit, onHint}) {
+        this._eventRoot = eventRoot;
         this._onCommit = onCommit;
         this._onHint = onHint;
         this._press = null;
         this._drag = null;
-        this._stageId = 0;
+        this._eventsId = 0;
     }
 
     destroy() {
@@ -63,14 +67,14 @@ export class Reorder {
 
     // ── the gesture, in plain coordinates ────────────────────────────────
     //
-    // The three below are the whole controller; _onStageEvent is only the
+    // The three below are the whole controller; _onEvent is only the
     // adapter that turns Clutter events into calls to them. Keeping them
     // separate is what makes the drag drivable from a test.
 
     /** A row has been pressed. Nothing moves until the pointer does. */
     press(target, x, y) {
         this._press = {...target, x, y};
-        this._connectStage();
+        this._connectEvents();
     }
 
     /** The pointer moved to (x, y). Returns true once a drag is under way. */
@@ -98,21 +102,21 @@ export class Reorder {
         return this._drag !== null;
     }
 
-    _connectStage() {
-        if (this._stageId)
+    _connectEvents() {
+        if (this._eventsId)
             return;
-        this._stageId = global.stage.connect('captured-event',
-            (_a, event) => this._onStageEvent(event));
+        this._eventsId = this._eventRoot.connect('captured-event',
+            (_a, event) => this._onEvent(event));
     }
 
-    _disconnectStage() {
-        if (!this._stageId)
+    _disconnectEvents() {
+        if (!this._eventsId)
             return;
-        global.stage.disconnect(this._stageId);
-        this._stageId = 0;
+        this._eventRoot.disconnect(this._eventsId);
+        this._eventsId = 0;
     }
 
-    _onStageEvent(event) {
+    _onEvent(event) {
         const type = event.type();
 
         if (type === Clutter.EventType.MOTION) {
@@ -207,7 +211,7 @@ export class Reorder {
         if (this._drag)
             this._teardown(this._drag.from);
         this._press = null;
-        this._disconnectStage();
+        this._disconnectEvents();
     }
 
     _finish() {
@@ -216,7 +220,7 @@ export class Reorder {
             this._teardown(listBox.get_children().indexOf(ghost));
         }
         this._press = null;
-        this._disconnectStage();
+        this._disconnectEvents();
     }
 
     _teardown(to) {

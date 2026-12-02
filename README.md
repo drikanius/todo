@@ -24,8 +24,9 @@ Open it, write the thing you would otherwise forget, close it. Closing saves.
   click outside the card closes it.
 - **Copy.** The ⧉ button on a row (or on the card, or Ctrl+C there) puts the
   todo's text on the clipboard; it shows a check for a moment.
-- **Esc** closes the innermost thing first — the card, an edit, a session
-  being named, then the draft — and only then the panel.
+- **Esc** closes the innermost thing first — a drag (the row goes back), the
+  card, an edit, a session being named, then the draft — and only then the
+  panel.
 - **Dark and light.** Settings → Theme: Dark, Light, or follow the desktop.
 - **Super+Alt+T** opens and closes the panel. Rebind it in the preferences window.
 
